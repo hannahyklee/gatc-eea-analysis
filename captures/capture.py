@@ -26,6 +26,7 @@ import random
 import re
 import sys
 import time
+import urllib.parse
 
 from google.cloud import bigquery, storage
 from playwright.sync_api import TimeoutError as PWTimeout
@@ -42,6 +43,10 @@ def parse_args():
     p.add_argument("--date", help="cohort first_observed_date (YYYY-MM-DD); default today (UTC)")
     p.add_argument("--limit", type=int, default=0, help="max ads (0 = all)")
     p.add_argument("--sample-pct", type=int, default=100, help="0-100, deterministic by creative_id")
+    p.add_argument("--daily-sample", type=int, default=0,
+                   help="Fix the day's sample to N ads (0 = no cap): the N eligible ads with the lowest "
+                        "hash of creative_id, a uniform random draw. The sample is chosen BEFORE skipping "
+                        "already-captured ads, so a re-run retries failures from the same N ads.")
     p.add_argument("--video-seek", type=float, default=None,
                    help="OPTIONAL: seek this many seconds into videos before the screenshot. "
                         "Off by default, so the screenshot shows the thumbnail as the page does")
@@ -49,6 +54,11 @@ def parse_args():
                    help="seconds to wait after the page loads, before touching videos / screenshotting")
     p.add_argument("--render-timeout", type=float, default=20.0,
                    help="seconds to wait for the ad details to appear (retried once by reloading)")
+    p.add_argument("--region", default="anywhere",
+                   help="value for the page's ?region= parameter, e.g. 'anywhere' or an EEA country "
+                        "code like 'DE'. Without it GATC picks a region from where the browser runs "
+                        "(the US from Cloud Shell/Cloud Run), and EEA-only ads say 'not found in your "
+                        "region'. Pass an empty string to leave the URL unchanged")
     p.add_argument("--creative-timeout", type=float, default=15.0,
                    help="seconds to wait for the ad creative itself to appear inside the page")
     p.add_argument("--channel", default=None,
@@ -70,19 +80,26 @@ def parse_args():
     return p.parse_args()
 
 
-def fetch_targets(bq, project, target_date, limit, sample_pct, formats, recapture):
-    # By default skips ads already captured successfully, so re-runs are safe.
+def fetch_targets(bq, project, target_date, limit, sample_pct, formats, recapture, daily_sample):
+    # 1) Fix the day's sample (independent of capture success).
+    # 2) By default skip ads already captured successfully, so re-runs only retry the rest.
     sql = f"""
-    SELECT c.creative_id, c.creative_page_url, c.ad_format_type
-    FROM `{project}.gatc.cohort` c
+    WITH day_sample AS (
+      SELECT creative_id, creative_page_url, ad_format_type
+      FROM `{project}.gatc.cohort`
+      WHERE first_observed_date = @d
+        AND ad_format_type IN UNNEST(@formats)
+        AND MOD(ABS(FARM_FINGERPRINT(creative_id)), 100) < @pct
+      ORDER BY FARM_FINGERPRINT(creative_id)
+      {"LIMIT " + str(daily_sample) if daily_sample else ""}
+    )
+    SELECT s.creative_id, s.creative_page_url, s.ad_format_type
+    FROM day_sample s
     LEFT JOIN (
       SELECT DISTINCT creative_id FROM `{project}.gatc.captures` WHERE status = 'ok'
     ) k USING (creative_id)
-    WHERE c.first_observed_date = @d
-      {"" if recapture else "AND k.creative_id IS NULL"}
-      AND c.ad_format_type IN UNNEST(@formats)
-      AND MOD(ABS(FARM_FINGERPRINT(c.creative_id)), 100) < @pct
-    ORDER BY FARM_FINGERPRINT(c.creative_id)
+    {"" if recapture else "WHERE k.creative_id IS NULL"}
+    ORDER BY FARM_FINGERPRINT(s.creative_id)
     {"LIMIT " + str(limit) if limit else ""}
     """
     params = [
@@ -162,16 +179,33 @@ def frame_texts(page):
     return out
 
 
-RENDERED_JS = "document.body && document.body.innerText.includes('Last shown')"
+# Resolves as soon as the page shows either the ad details or GATC's "not found in your region" message.
+PAGE_STATE_JS = """
+() => {
+  const t = document.body ? document.body.innerText : '';
+  if (t.includes('Last shown')) return 'ok';
+  if (/not found in your region/i.test(t)) return 'not_found_in_region';
+  return false;
+}
+"""
 
 
 def wait_for_ad_details(page, timeout_s):
-    """True once the ad-details block ('Last shown: ...') is on the page."""
+    """Returns 'ok', 'not_found_in_region', or None if neither appeared in time."""
     try:
-        page.wait_for_function(RENDERED_JS, timeout=int(timeout_s * 1000))
-        return True
+        return page.wait_for_function(PAGE_STATE_JS, timeout=int(timeout_s * 1000)).json_value()
     except PWTimeout:
-        return False
+        return None
+
+
+def with_region(url, region):
+    """Set the ?region= parameter on a GATC page URL. region='' leaves the URL unchanged."""
+    if not region:
+        return url
+    parts = urllib.parse.urlsplit(url)
+    query = dict(urllib.parse.parse_qsl(parts.query, keep_blank_values=True))
+    query["region"] = region
+    return urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
 
 
 # The ad creative is drawn inside embedded frames. A frame counts as "has creative" if it holds a
@@ -208,12 +242,14 @@ def wait_for_creative(page, timeout_s):
 
 
 def capture_one(page, row, bucket, out_prefix, target_date, video_seek, settle_ms,
-                render_timeout, creative_timeout):
+                render_timeout, creative_timeout, region):
     cid = row["creative_id"]
     prefix = f"{out_prefix}/{target_date}/{cid}"
+    url = with_region(row["creative_page_url"], region)
 
     # Collect what went wrong in the page, so a blank capture can be explained.
-    diag = {"main_status": None, "console_errors": [], "failed_requests": [], "bad_responses": []}
+    diag = {"url": url, "main_status": None, "console_errors": [], "failed_requests": [],
+            "bad_responses": []}
     cap = 20
 
     def on_console(msg):
@@ -232,25 +268,38 @@ def capture_one(page, row, bucket, out_prefix, target_date, video_seek, settle_m
     page.on("requestfailed", on_failed)
     page.on("response", on_response)
     try:
-        resp = page.goto(row["creative_page_url"], wait_until="domcontentloaded", timeout=45000)
+        resp = page.goto(url, wait_until="domcontentloaded", timeout=45000)
         diag["main_status"] = resp.status if resp else None
         try:
             page.wait_for_load_state("networkidle", timeout=15000)
         except PWTimeout:
             pass
 
-        rendered = wait_for_ad_details(page, render_timeout)
-        if not rendered:  # one retry: reload and wait again
+        state = wait_for_ad_details(page, render_timeout)
+        if state is None:  # one retry: reload and wait again
             diag["reloaded"] = True
             page.reload(wait_until="domcontentloaded", timeout=45000)
-            rendered = wait_for_ad_details(page, render_timeout)
+            state = wait_for_ad_details(page, render_timeout)
 
-        if not rendered:
+        if state != "ok":
+            # Record what the page said, including any "N of M variations" badge, so failures
+            # can be compared against ads that worked.
+            try:
+                body = page.inner_text("body")
+            except Exception:
+                body = ""
+            fm = VARIATION_RE.search(body)
+            diag["variations_expected"] = int(fm.group(2)) if fm else None
+            diag["page_text"] = body[:1000]
             fail_shot = page.screenshot(type="jpeg", quality=60)
             bucket.blob(f"{prefix}/failed.jpg").upload_from_string(fail_shot, content_type="image/jpeg")
             bucket.blob(f"{prefix}/diagnostics.json").upload_from_string(
                 json.dumps(diag, ensure_ascii=False), content_type="application/json"
             )
+            if state == "not_found_in_region":
+                # Fails fast (no reload). Try a different --region.
+                raise RuntimeError(f"ad not found in region '{region or 'default'}' "
+                                   f"(variations badge: {diag['variations_expected']})")
             raise RuntimeError(f"ad details did not render (main status {diag['main_status']})")
 
         creative_ok, frame_stats = wait_for_creative(page, creative_timeout)
@@ -296,7 +345,7 @@ def main():
     bucket = storage.Client(project=args.project).bucket(args.bucket)
     formats = [f.strip().upper() for f in args.formats.split(",") if f.strip()]
     targets = fetch_targets(bq, args.project, target_date, args.limit, args.sample_pct,
-                            formats, args.recapture)
+                            formats, args.recapture, args.daily_sample)
     print(f"{len(targets)} ads to capture for first_observed_date={target_date} "
           f"(formats: {', '.join(formats)})")
 
@@ -318,7 +367,7 @@ def main():
             try:
                 rec.update(capture_one(page, row, bucket, args.out_prefix, target_date,
                                        video_seek, int(args.settle * 1000),
-                                       args.render_timeout, args.creative_timeout))
+                                       args.render_timeout, args.creative_timeout, args.region))
                 rec.setdefault("status", "ok")
                 failures_in_a_row = 0
             except Exception as e:  # keep going; log the failure
@@ -326,7 +375,8 @@ def main():
                 rec["error"] = f"{type(e).__name__}: {str(e)[:300]}"
                 failures_in_a_row += 1
             rows.append(rec)
-            print(f"[{n}/{len(targets)}] {rec['creative_id']} {rec['status']} {rec.get('error', '')}")
+            extra = rec.get("error") or f"variations={rec.get('variations_expected')}"
+            print(f"[{n}/{len(targets)}] {rec['creative_id']} {rec['ad_format_type']} {rec['status']} {extra}")
 
             if failures_in_a_row >= MAX_CONSECUTIVE_FAILURES:
                 print("Too many consecutive failures; stopping (possible block).", file=sys.stderr)

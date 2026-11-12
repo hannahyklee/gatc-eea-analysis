@@ -70,9 +70,10 @@ If the cohort is empty, the likely cause is the date string format. If many IDs 
 The BigQuery tables only hold records about ads, and a removed ad can no longer be viewed on GATC. So a second job opens the GATC page of each new cohort ad while it is live and saves what it shows.
 
 - **What it saves:** a full-page screenshot and the rendered text of the ad's page (first variation only), in the private bucket `gs://cmsc614-ads-captures`, plus one row per attempt in `gatc.captures`.
-- **Which ads:** image and text ads in the cohort. **Video ads are not captured for now**: their player did not render in the automated browser during testing. Videos are the majority of the cohort so far (44 of 52 ads on day 0), which is a known gap.
+- **Which ads:** a random sample of **100 image and text ads per day** (the cohort gets tens of thousands of new ads a day, so capturing all is not feasible). The sample is reproducible: the 100 lowest hashes of `creative_id` among that day's eligible ads. **Video ads are not captured for now**: their player did not render in the automated browser during testing. Videos were the majority of the cohort on day 0 (44 of 52 ads), which is a known gap.
+- **What it is for:** lifecycle analysis uses BigQuery for all cohort ads. Captures add ad content for a sample, as additional evidence for separating scams from other policy violations.
 - **Code:** `capture/` (`capture.py`, `Dockerfile`, `requirements.txt`). Setup table: `sql/captures_setup.sql`.
-- **How it runs:** by hand from Cloud Shell so far. The planned daily run is a Cloud Run job triggered by Cloud Scheduler at 20:30 UTC, after the BigQuery snapshot. `TODO: update this line once deployed.`
+- **How it runs:** a Cloud Run job (`capture-job`) triggered daily by Cloud Scheduler (`capture-daily`) at 20:30 UTC, after the BigQuery snapshot. The first run took about 30 minutes; a majority of captures were `ok`, with a meaningful share of `error`/`partial`. It can also be run by hand from Cloud Shell.
 - **Details:** usage, options, output format, status meanings, deployment steps and limitations are in [`capture/README.md`](capture/README.md).
 
 ## Verify your access in Google Cloud
@@ -84,8 +85,8 @@ Each teammate should check the following in the Google Cloud console with the pr
 | **BigQuery** → Explorer → `cmsc614-ads` → `gatc` | See the tables `snapshot_log`, `removed_log`, `cohort`, `cohort_daily` and `captures`. Run `SELECT COUNT(*) FROM gatc.cohort;` and get a number |
 | **BigQuery** → Scheduled queries | See `gatc_daily_snapshot` with recent runs marked Succeeded (one per day, around 20:00 UTC) |
 | **Cloud Storage** → Buckets → `cmsc614-ads-captures` | Open `captures/<date>/<creative_id>/` and view a `screenshot.jpg` |
-| **Cloud Run** → Jobs *(after the capture job is deployed)* | See `capture-job` and its executions |
-| **Cloud Scheduler** *(after the capture job is deployed)* | See `capture-daily` enabled, with a recent successful run |
+| **Cloud Run** → Jobs  | See `capture-job` and its executions |
+| **Cloud Scheduler**  | See `capture-daily` enabled, with a recent successful run |
 
 A quick check that everything is current:
 
@@ -129,7 +130,7 @@ Only view and query with these. Do not drop tables, delete the scheduled query o
 
 ## Still to do
 
-- Deploy the daily capture job (Cloud Run job + Cloud Scheduler) and confirm it renders reliably from Cloud Run.
+- Monitor the daily capture job and investigate the "ad not found in your region" and timeout failures (see `capture/README.md`).
 - Capture video ads (currently skipped): try real Chrome, longer waits, or the thumbnail URL.
 - Check whether captures match what an EEA viewer sees (the page picks a region from where the browser runs).
 - Weekly backup export of `removed_log`, `cohort_daily` and `captures`.
