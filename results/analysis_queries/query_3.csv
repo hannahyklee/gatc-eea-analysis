@@ -1,0 +1,17 @@
+field,violation_category,value,ads,median_days,pct_le_7,pct_le_30
+decision_type,EDITORIAL_AND_TECHNICAL,Google investigation,1980724,12,43.6,66.0
+decision_type,EDITORIAL_AND_TECHNICAL,Legal notice,1444,81,13.3,30.9
+decision_type,PROHIBITED_CONTENT,Google investigation,309130,20,34.6,56.5
+decision_type,PROHIBITED_CONTENT,Legal notice,657,19,30.6,60.7
+decision_type,PROHIBITED_PRACTICES,Google investigation,5622726,5,57.9,79.6
+decision_type,PROHIBITED_PRACTICES,Legal notice,3602,15,36.8,59.9
+decision_type,RESTRICTED_CONTENT_AND_FEATURES,Google investigation,1020152,11,44.6,66.2
+decision_type,RESTRICTED_CONTENT_AND_FEATURES,Legal notice,7673,20,32.9,56.9
+use_of_automated_means,EDITORIAL_AND_TECHNICAL,false,1376414,12,42.4,64.7
+use_of_automated_means,EDITORIAL_AND_TECHNICAL,true,951712,10,45.6,67.5
+use_of_automated_means,PROHIBITED_CONTENT,false,184361,26,30.0,53.0
+use_of_automated_means,PROHIBITED_CONTENT,true,247540,26,31.6,52.7
+use_of_automated_means,PROHIBITED_PRACTICES,false,4462271,5,61.9,84.9
+use_of_automated_means,PROHIBITED_PRACTICES,true,2081384,6,52.9,70.7
+use_of_automated_means,RESTRICTED_CONTENT_AND_FEATURES,false,639695,9,46.7,69.3
+use_of_automated_means,RESTRICTED_CONTENT_AND_FEATURES,true,754443,10,45.7,66.0
