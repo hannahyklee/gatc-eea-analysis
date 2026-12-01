@@ -1,6 +1,6 @@
-# CMSC614 Project: Daily GATC Snapshot Pipeline
+# Daily GATC Snapshot Pipeline and Analysis Scripts
 
-Collects daily snapshots of the Google Ads Transparency Center (GATC) EEA tables in BigQuery, so we can follow the lifecycle of ads that start as live ads and are later removed. This implements the Collection (2.1.1) and Live Ads Tracking (2.3) parts of our M2 methodology. A second job captures a screenshot and the text of each new ad's GATC page while the ad is still live (see [Ad capture](#ad-capture)).
+Collects daily snapshots of the Google Ads Transparency Center (GATC) EEA tables in BigQuery. A second job captures a screenshot and the text of each new ad's GATC page while the ad is still live (see [Ad capture](#ad-capture)).
 
 **Why snapshots are needed:** the public GATC tables are overwritten in place every day. A day we miss cannot be recovered, so the job must run every day.
 
@@ -75,63 +75,3 @@ The BigQuery tables only hold records about ads, and a removed ad can no longer 
 - **Code:** `capture/` (`capture.py`, `Dockerfile`, `requirements.txt`). Setup table: `sql/captures_setup.sql`.
 - **How it runs:** a Cloud Run job (`capture-job`) triggered daily by Cloud Scheduler (`capture-daily`) at 20:30 UTC, after the BigQuery snapshot. The first run took about 30 minutes; a majority of captures were `ok`, with a meaningful share of `error`/`partial`. It can also be run by hand from Cloud Shell.
 - **Details:** usage, options, output format, status meanings, deployment steps and limitations are in [`capture/README.md`](capture/README.md).
-
-## Verify your access in Google Cloud
-
-Each teammate should check the following in the Google Cloud console with the project **`cmsc614-ads`** selected (project picker at the top of the page). If something is missing, ask a project owner for access.
-
-| Where | What you should be able to do |
-|---|---|
-| **BigQuery** → Explorer → `cmsc614-ads` → `gatc` | See the tables `snapshot_log`, `removed_log`, `cohort`, `cohort_daily` and `captures`. Run `SELECT COUNT(*) FROM gatc.cohort;` and get a number |
-| **BigQuery** → Scheduled queries | See `gatc_daily_snapshot` with recent runs marked Succeeded (one per day, around 20:00 UTC) |
-| **Cloud Storage** → Buckets → `cmsc614-ads-captures` | Open `captures/<date>/<creative_id>/` and view a `screenshot.jpg` |
-| **Cloud Run** → Jobs  | See `capture-job` and its executions |
-| **Cloud Scheduler**  | See `capture-daily` enabled, with a recent successful run |
-
-A quick check that everything is current:
-
-```sql
-SELECT * FROM gatc.snapshot_log ORDER BY snapshot_date DESC LIMIT 3;
-SELECT capture_date, status, COUNT(*) AS n FROM gatc.captures GROUP BY 1, 2 ORDER BY 1 DESC, 2;
-```
-
-The first should show a row for each day, with both source-table refresh times earlier than the run time. The second should show `ok` captures for recent days.
-
-Roles to ask for if something is hidden or an error says permission denied:
-- **BigQuery:** Data Viewer on the `gatc` dataset (read) or Data Editor (read/write), plus **BigQuery Job User** on the project to run queries.
-- **Cloud Storage:** Storage Object Viewer on the bucket (read screenshots).
-- **Cloud Run and Cloud Scheduler:** Viewer roles, to see the capture job and its schedule.
-
-Only view and query with these. Do not drop tables, delete the scheduled query or delete the `captures/` folder (see below).
-
-## Definitions
-
-- **Cohort:** live ads whose earliest `first_shown` across regions is on or after the study start date (**2026-11-11**). We keep all such ads, not a sample; we can subsample later with `MOD(FARM_FINGERPRINT(creative_id), 100)`.
-- **`first_observed_date`:** the snapshot date on which an ad first entered our cohort. It can be later than `first_shown` if the source table lags.
-- **`first_seen_removed_date`:** the first snapshot date on which an ad appeared in the removed table. It is an upper bound on the true removal date, with about ±1 day of error from daily snapshots.
-- **`is_baseline`:** the row existed in the removed table on day 0, so its removal date is unknown.
-- **`in_live_table`:** whether the ad is in `creative_stats` on that day. We are using this as a proxy for "still served" and have not yet confirmed whether GATC keeps ads that stopped running. `TODO: verify against last_shown after a few days.`
-- **Exposure time:** from `first_shown` to the first day we see the ad as removed.
-
-## Known limitations
-
-- **Censoring:** ads still live at the end of collection have unknown exposure. Analysis must treat them as censored, not as short-lived.
-- **Snapshot granularity:** removals are observed once a day.
-- **Public-data view:** the tables describe what GATC publishes, not everything that happens on the platform. Removed ads are not necessarily scams, and removal reasons must be separated from scam evidence as described in M2 (Ethical Considerations).
-
-## Access and ethics
-
-- **Team only.** The BigQuery dataset and this repo are private to the project team. Raw data access is restricted, as stated in M2.
-- **Personal information.** Captured ad content may contain phone numbers, email addresses or other identifying details. Do not commit exports, screenshots or captured content to this repo, and mask personal information before sharing or publishing any results (M2, Section 3).
-- **No credentials.** Do not commit keys or other credentials.
-- **Protect the data.** The source tables are overwritten daily, so lost days cannot be re-collected. Do not drop tables, delete the scheduled query, or delete the `captures/` folder in the bucket. BigQuery time travel can restore a dropped table for about 7 days.
-- **Captures stay in the bucket.** Screenshots and text may show advertiser names (some are individuals) and contact details. The bucket is private to the team.
-- **Experiments use a test prefix.** Run experiments with `--out-prefix test_...` and `--no-log` (see `capture/README.md`), and delete `test_*` folders afterwards.
-
-## Still to do
-
-- Monitor the daily capture job and investigate the "ad not found in your region" and timeout failures (see `capture/README.md`).
-- Capture video ads (currently skipped): try real Chrome, longer waits, or the thumbnail URL.
-- Check whether captures match what an EEA viewer sees (the page picks a region from where the browser runs).
-- Weekly backup export of `removed_log`, `cohort_daily` and `captures`.
-- Analysis queries for run time by removal reason, violation category, review type and audience selection.

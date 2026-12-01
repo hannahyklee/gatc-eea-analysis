@@ -1,8 +1,6 @@
 # Ad Capture Job
 
-Saves a screenshot and the rendered text of the GATC ad-details page for each new ad in our cohort, while the ad is still live. The BigQuery tables only hold records about ads (advertiser, format, dates, removal reason), not the ad itself, and removed ads can no longer be viewed on GATC. This job is the only way we get the ad content for ads that are later removed. It implements the ad-content capture in M2, Section 2.1.1.
-
-**Status:** deployed as the Cloud Run job `capture-job` (project `cmsc614-ads`, region `us-central1`) and run daily by Cloud Scheduler (`capture-daily`, 20:30 UTC); see Daily automation below. It can also still be run by hand from Cloud Shell. The first full run on Cloud Run (100 ads) took about 30 minutes; a majority of ads captured `ok`, with a meaningful share of `error` and `partial` (see Known limitations). **Video ads are not captured for now**; image and text ads are.
+Saves a screenshot and the rendered text of the GATC ad-details page for each new ad in our cohort, while the ad is still live. 
 
 ## What it does
 
@@ -16,21 +14,9 @@ For each image or text ad in `gatc.cohort` with `first_observed_date` equal to t
 
 Only ads that do not yet have an `ok` capture are processed, so re-running is safe.
 
-### What it deliberately does not do
-
-- **Only the first variation.** If an ad has several variations ("1 of 2 variations"), only the first is captured. The total is logged in `variations_expected`.
-- **Video ads are skipped by default.** In testing, the video player did not render in the headless browser: the page loaded, but the video area stayed a gray box with a progress bar and no thumbnail, so there was nothing to capture. Videos are the large majority of our day 0 cohort (44 of 52 ads), so this is a real gap. To include them anyway (for experiments), use `--formats IMAGE,TEXT,VIDEO`. Ideas to try later: real Chrome (`--channel chrome`), longer waits, or fetching the thumbnail URL directly if the page exposes one (`videos[].poster` in `text.json`). If videos are captured, the capture is a screenshot of the thumbnail, never a download or playback, unless `--video-seek` is passed (off by default).
-- **No interaction with the ad or the page.** Nothing is clicked. The script loads the GATC page only and never follows the ad's destination (M2, Section 3). Popups are closed.
-
 ## Sampling
 
 The cohort gets tens of thousands of new ads a day (41,123 on 2026-11-12), far more than can be captured. The daily job captures a **random sample of 100 image and text ads per day** (`--daily-sample=100`). The sample is the 100 ads with the lowest hash of `creative_id` among that day's eligible ads, so it is reproducible and uniform, and it does not depend on which captures succeed.
-
-What this gives us, and what it does not:
-- The lifecycle analysis (run times, removal reasons, targeting) uses BigQuery for **all** cohort ads. Captures are supplementary: they give ad content for a sample, as the "additional evidence" for separating scams from other policy violations (M2, Section 3).
-- Only a small share of sampled ads will later be removed, so removed-ad content will be a small set (check the real removal rate in `cohort_daily` before relying on it). It supports case studies and labeling, not statistics by category.
-- Video ads are excluded for now, so content findings describe image and text ads only.
-- If the yield of removed ads is too low, a second, targeted sample (for example ads from advertisers that already have removals) could be added. That would be a deliberate bias and must be described in the methodology; keep the random sample as the unbiased baseline.
 
 ## Output
 
@@ -223,4 +209,4 @@ Run history for the job itself: Cloud Run → Jobs → `capture-job` → Executi
 
 ## Privacy
 
-Screenshots and text can contain advertiser names (some are individuals), phone numbers, email addresses and other identifying details. Keep the bucket private to the team, never commit captures to the repo, and mask personal information before sharing or publishing any results (M2, Section 3).
+Screenshots and text can contain advertiser names (some are individuals), phone numbers, email addresses and other identifying details. Captures are not committed to this repo and are kept private until they pass manual inspection.
