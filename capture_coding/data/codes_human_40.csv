@@ -1,0 +1,41 @@
+blind_id,content_shown,category,advertiser_relation,sale_promo,warning_sign,notes
+ad_004,full,retail,intermediary,1,,
+ad_011,full,retail,brand,,,
+ad_012,full,other,unclear,,,language unknown
+ad_016,full,retail,brand,,,
+ad_018,full,retail,brand,1,,
+ad_019,full,retail,unclear,,,language unknown
+ad_023,full,health_beauty,brand,,,
+ad_024,full,media,brand,1,,
+ad_027,minimal,none,unclear,,,
+ad_033,full,retail,intermediary,,,
+ad_036,Full,retail,intermediary,,,
+ad_038,full,other,brand,,,language unknown
+ad_044,full,retail,unclear,,,language unknown
+ad_045,full,health_beauty,brand,,,
+ad_050,full,health_beauty,brand,,,
+ad_051,Full,health_beauty,brand,1,,language unknown
+ad_059,Full,other,unclear,,,language unknown
+ad_061,Full,Other,unclear,,,language unknown
+ad_075,Full,services,Unclear,,1,Political beliefs quiz
+ad_081,full,Other,unclear,,,language unknown
+ad_087,full,Other,unclear,,,language unknown
+ad_090,full,Other,Brand,,,language unknown
+ad_091,full,health_beauty,brand,1,,
+ad_093,full,media,brand,,,language unknown
+ad_095,Full,retail,brand,,,language unknown
+ad_097,full,Other,unclear,,,language unknown
+ad_099,full,Other,unclear,,,language unknown
+ad_103,full,retail,brand,1,,
+ad_109,minimal,other,brand,,,
+ad_111,full,retail,brand,,,
+ad_117,full,Events,intermediary,,1,Crypto
+ad_118,Full,Other,unclear,1,,language unknown
+ad_120,full,retail,brand,,,
+ad_121,full,services,brand,,,
+ad_124,full,media,brand,,,
+ad_125,Full,other,unclear,,,language unknown
+ad_134,Full,other,unclear,,,language unknown
+ad_136,Full,other,unclear,,,language unknown
+ad_137,full,retail,intermediary,,,
+ad_146,Full,retail,brand,1,,
